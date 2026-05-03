@@ -1,0 +1,778 @@
+{
+  "name": "Auto Learning Feedback Loop Tracker — EY SAP Training",
+  "nodes": [
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "condition-low-score",
+              "leftValue": "={{ $json['  Overall Training Rating (1-5)  '] }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c563c327-270b-480a-ad35-84c6c2fc2bde",
+      "name": "Filter — Is Rating ≤ 3?",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [
+        -1040,
+        -80
+      ],
+      "notes": "STEP 2 — Checks if overall rating is 3 or below. TRUE path = critical/low score → will trigger Gmail alert (node 5a). FALSE path = standard flow only. ALL responses still continue to OpenAI + Sheets regardless."
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are an expert L&D analyst for EY GDS SAP training programs. Analyze post-training feedback and return ONLY a valid JSON object with no markdown or extra text.",
+              "role": "system"
+            },
+            {
+              "content": "=Analyze this SAP training feedback and return a JSON object with exactly these keys: sentiment (Positive/Neutral/Negative), key_gap (one sentence max), intervention (recommended L&D action, one sentence), urgency (Low/Medium/High).\n\nLearner: {{ $json['Learner Name '] }}\nSAP Module: {{ $json['  SAP Module (MM / SD / FI / CO / HCM)  '] }}\nDelivery Mode: {{ $json['  Delivery Mode (ILT / WBT / Blended)  '] }}\nOverall Rating: {{ $json['  Overall Training Rating (1-5)  '] }}\nWas Content Relevant to Job Role?: {{ $json['  Was the content relevant to your job role? (1-5)  '] }}\nWas the Trainer Effective?: {{ $json['  Was the trainer effective? (1-5)  '] }}\nWhat Was Useful: {{ $json['  What was most useful in this training?  '] }}\nWhat Could Be Improved: {{ $json['  What could be improved?  '] }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {
+          "maxTokens": 300,
+          "temperature": 0.3
+        }
+      },
+      "id": "0add2c90-2ac8-4bf9-97b1-026d73df76e6",
+      "name": "OpenAI — Analyze Feedback",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [
+        -816,
+        -80
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "QjBHuGdRidOtaazj",
+          "name": "OpenAI account"
+        }
+      },
+      "notes": "STEP 3 — Sends learner feedback to GPT-4o-mini. Returns JSON with: sentiment, key_gap, intervention, urgency. Add your OpenAI credential in N8N credentials manager. Temperature 0.3 keeps responses consistent."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Parse the OpenAI JSON response safely\nconst rawResponse = $input.item.json.message.content;\n\nlet aiResult;\nif (typeof rawResponse === 'object' && rawResponse !== null) {\n  aiResult = rawResponse;\n} else {\n  try {\n    aiResult = JSON.parse(rawResponse);\n  } catch (e) {\n    aiResult = {\n      sentiment: 'Neutral',\n      key_gap: 'Unable to parse AI response',\n      intervention: 'Manual review required',\n      urgency: 'Medium'\n    };\n  }\n}\n\n// Get form data from the Google Sheets Trigger node\nconst formData = $(\"Google Sheets Trigger\").item.json;\n\nreturn {\n  learner_name: formData['Learner Name '] || '',\n  employee_id: '',\n  department: '',\n  sap_module: formData['  SAP Module (MM / SD / FI / CO / HCM)  '] || '',\n  delivery_mode: formData['  Delivery Mode (ILT / WBT / Blended)  '] || '',\n  training_date: '',\n  trainer: '',\n  overall_rating: formData['  Overall Training Rating (1-5)  '] || '',\n  nps_score: '',\n  content_relevant: formData['  Was the content relevant to your job role? (1-5)  '] || '',\n  trainer_effective: formData['  Was the trainer effective? (1-5)  '] || '',\n  what_was_useful: formData['  What was most useful in this training?  '] || '',\n  what_to_improve: formData['  What could be improved?  '] || '',\n  timestamp: formData['Timestamp'] || '',\n  ai_sentiment: aiResult.sentiment || 'Neutral',\n  ai_key_gap: aiResult.key_gap || '',\n  ai_intervention: aiResult.intervention || '',\n  ai_urgency: aiResult.urgency || 'Medium',\n  logged_at: new Date().toISOString(),\n  is_low_score: true\n};"
+      },
+      "id": "e6eeb5c5-1161-4098-84b7-89b3436c4500",
+      "name": "Code — Parse & Merge Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -464,
+        -80
+      ],
+      "notes": "Parses OpenAI JSON response safely and merges it with original form data into one clean object. Also sets is_low_score flag for downstream routing. No changes needed here."
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58",
+          "mode": "list",
+          "cachedResultName": "SAP Training Feedback Responses",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1496434363,
+          "mode": "list",
+          "cachedResultName": "Form Responses 1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58/edit#gid=1496434363"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "Timestamp"
+          ],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Learner Name ",
+              "displayName": "Learner Name ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  SAP Module (MM / SD / FI / CO / HCM)  ",
+              "displayName": "  SAP Module (MM / SD / FI / CO / HCM)  ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  Delivery Mode (ILT / WBT / Blended)  ",
+              "displayName": "  Delivery Mode (ILT / WBT / Blended)  ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  Overall Training Rating (1-5)  ",
+              "displayName": "  Overall Training Rating (1-5)  ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  Was the content relevant to your job role? (1-5)  ",
+              "displayName": "  Was the content relevant to your job role? (1-5)  ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  Was the trainer effective? (1-5)  ",
+              "displayName": "  Was the trainer effective? (1-5)  ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  What was most useful in this training?  ",
+              "displayName": "  What was most useful in this training?  ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "  What could be improved?  ",
+              "displayName": "  What could be improved?  ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "learner_name",
+              "displayName": "learner_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "employee_id",
+              "displayName": "employee_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "department",
+              "displayName": "department",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sap_module",
+              "displayName": "sap_module",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "delivery_mode",
+              "displayName": "delivery_mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "training_date",
+              "displayName": "training_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "trainer",
+              "displayName": "trainer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "overall_rating",
+              "displayName": "overall_rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "nps_score",
+              "displayName": "nps_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "content_relevant",
+              "displayName": "content_relevant",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "trainer_effective",
+              "displayName": "trainer_effective",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "what_was_useful",
+              "displayName": "what_was_useful",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "what_to_improve",
+              "displayName": "what_to_improve",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ai_sentiment",
+              "displayName": "ai_sentiment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ai_key_gap",
+              "displayName": "ai_key_gap",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ai_intervention",
+              "displayName": "ai_intervention",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ai_urgency",
+              "displayName": "ai_urgency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "logged_at",
+              "displayName": "logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "is_low_score",
+              "displayName": "is_low_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "5a76a951-56ae-4d00-816c-c4d6da66f3b9",
+      "name": "Google Sheets — Log Response",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.3,
+      "position": [
+        -240,
+        -80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3vg36B8m4R4dsWuj",
+          "name": "Google Sheets account 2"
+        }
+      },
+      "notes": "STEP 4 — Appends one row per feedback response to your AM Dashboard sheet. Replace YOUR_AM_DASHBOARD_SHEET_ID with your Google Sheet ID. Ensure column headers in your sheet match exactly."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "check-low-score-flag",
+              "leftValue": "={{ $json.is_low_score }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "781209cc-3b26-4b11-a7c7-4187a4d42b02",
+      "name": "IF — Low Score Alert Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        -80
+      ],
+      "notes": "Routes to Gmail alert ONLY if is_low_score = true (rating ≤ 3). TRUE path → Gmail alert. FALSE path → no alert sent."
+    },
+    {
+      "parameters": {
+        "sendTo": "thish.cu@gmail.com",
+        "subject": "=⚠️ Low Feedback Alert — {{ $json.sap_module }} Module | {{ $json.learner_name }}",
+        "message": "=<div style=\"font-family: Arial, sans-serif; max-width: 600px; padding: 20px;\">\n  <div style=\"background: #dc2626; color: white; padding: 16px 20px; border-radius: 8px 8px 0 0;\">\n    <h2 style=\"margin:0;\">⚠️ Low Feedback Alert</h2>\n    <p style=\"margin:4px 0 0; opacity:0.85;\">EY SAP Training — Immediate Attention Required</p>\n  </div>\n  <div style=\"border: 1px solid #e5e7eb; border-top: none; padding: 20px; border-radius: 0 0 8px 8px;\">\n    <table style=\"width:100%; border-collapse:collapse;\">\n      <tr><td style=\"padding:8px 0; color:#6b7280; width:140px;\">Learner</td><td style=\"padding:8px 0; font-weight:600;\">{{ $json.learner_name }} ({{ $json.employee_id }})</td></tr>\n      <tr><td style=\"padding:8px 0; color:#6b7280;\">SAP Module</td><td style=\"padding:8px 0; font-weight:600;\">{{ $json.sap_module }}</td></tr>\n      <tr><td style=\"padding:8px 0; color:#6b7280;\">Rating Given</td><td style=\"padding:8px 0;\"><span style=\"background:#fee2e2; color:#dc2626; padding:3px 10px; border-radius:12px; font-weight:700;\">{{ $json.overall_rating }} / 5</span></td></tr>\n      <tr><td style=\"padding:8px 0; color:#6b7280;\">AI Sentiment</td><td style=\"padding:8px 0;\">{{ $json.ai_sentiment }}</td></tr>\n      <tr><td style=\"padding:8px 0; color:#6b7280;\">Key Gap</td><td style=\"padding:8px 0;\">{{ $json.ai_key_gap }}</td></tr>\n      <tr><td style=\"padding:8px 0; color:#6b7280;\">Recommended Action</td><td style=\"padding:8px 0; color:#1d4ed8;\">{{ $json.ai_intervention }}</td></tr>\n      <tr><td style=\"padding:8px 0; color:#6b7280;\">Trainer</td><td style=\"padding:8px 0;\">{{ $json.trainer }}</td></tr>\n      <tr><td style=\"padding:8px 0; color:#6b7280;\">Training Date</td><td style=\"padding:8px 0;\">{{ $json.training_date }}</td></tr>\n    </table>\n    <div style=\"margin-top:16px; padding:12px; background:#fef9c3; border-radius:6px; font-size:13px; color:#713f12;\">\n      💡 <strong>Suggested Next Step:</strong> {{ $json.ai_intervention }}\n    </div>\n    <p style=\"margin-top:16px; font-size:12px; color:#9ca3af;\">Auto-generated by N8N · EY SAP Training Feedback Loop Tracker</p>\n  </div>\n</div>",
+        "options": {}
+      },
+      "id": "707a410c-fdd7-4c64-9e7b-adf1e6125563",
+      "name": "Gmail — Low Score Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        208,
+        -80
+      ],
+      "webhookId": "0b2cd6a9-ff85-42c9-a9d8-008bf936e96e",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "Tw4JTp1ojOAWzrl5",
+          "name": "Gmail OAuth2 API"
+        }
+      },
+      "notes": "STEP 5a — Sends instant HTML email alert when score ≤ 3. Replace your.email@ey.com with your actual email. Connect your Gmail OAuth credential in N8N."
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "4db48d18-9ba3-4a24-b9dd-eb0820ddc6f1",
+      "name": "Schedule — Every Monday 9 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1264,
+        240
+      ],
+      "notes": "STEP 5b — Independent trigger that fires every Monday at 9:00 AM IST. This is a SEPARATE workflow entry point for the weekly digest. Day 1 = Monday in N8N cron."
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58",
+          "mode": "list",
+          "cachedResultName": "SAP Training Feedback Responses",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1496434363,
+          "mode": "list",
+          "cachedResultName": "Form Responses 1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58/edit#gid=1496434363"
+        },
+        "options": {}
+      },
+      "id": "9d2a7d58-9406-4eef-94c1-3b51462af6b4",
+      "name": "Google Sheets — Read Last 7 Days",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.3,
+      "position": [
+        -1040,
+        240
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3vg36B8m4R4dsWuj",
+          "name": "Google Sheets account 2"
+        }
+      },
+      "notes": "Reads all rows from AM Dashboard. The next Code node filters to last 7 days. Same Sheet ID as node-4."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filter rows from last 7 days and build summary stats\nconst allRows = $input.all();\nconst now = new Date();\nconst sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);\n\nconst recentRows = allRows.filter(row => {\n  const timestampStr = row.json.logged_at || row.json.Timestamp;\n  if (!timestampStr) return false;\n  const loggedAt = new Date(timestampStr);\n  return loggedAt >= sevenDaysAgo;\n});\n\nif (recentRows.length === 0) {\n  return { summary: 'No responses received this week.', count: 0, avg_rating: 0, low_count: 0, high_urgency: 0, responses: [] };\n}\n\nconst ratings = recentRows.map(r => parseFloat(r.json.overall_rating || r.json['  Overall Training Rating (1-5)  ']) || 0).filter(r => r > 0);\nconst avgRating = ratings.length ? (ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1) : 'N/A';\nconst lowCount = ratings.filter(r => r <= 3).length;\nconst highUrgency = recentRows.filter(r => r.json.ai_urgency === 'High').length;\n\nconst moduleBreakdown = {};\nrecentRows.forEach(r => {\n  const mod = r.json.sap_module || r.json['  SAP Module (MM / SD / FI / CO / HCM)  '] || 'Unknown';\n  if (!moduleBreakdown[mod]) moduleBreakdown[mod] = { count: 0, ratings: [] };\n  moduleBreakdown[mod].count++;\n  const rating = parseFloat(r.json.overall_rating || r.json['  Overall Training Rating (1-5)  ']);\n  if (rating) moduleBreakdown[mod].ratings.push(rating);\n});\n\nconst moduleStats = Object.entries(moduleBreakdown).map(([mod, data]) => ({\n  module: mod,\n  count: data.count,\n  avg: data.ratings.length ? (data.ratings.reduce((a, b) => a + b, 0) / data.ratings.length).toFixed(1) : 'N/A'\n}));\n\nconst gaps = recentRows.map(r => r.json.ai_key_gap).filter(Boolean);\n\nreturn {\n  count: recentRows.length,\n  avg_rating: avgRating,\n  low_count: lowCount,\n  high_urgency: highUrgency,\n  module_stats: JSON.stringify(moduleStats),\n  top_gaps: gaps.slice(0, 3).join(' | '),\n  week_start: sevenDaysAgo.toDateString(),\n  week_end: now.toDateString()\n};\n"
+      },
+      "id": "57b33fed-719e-44d5-823e-cdbdc50ba432",
+      "name": "Code — Aggregate Weekly Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -816,
+        240
+      ],
+      "notes": "Filters last 7 days, calculates avg rating, low score count, high urgency count, module breakdown, and top gaps. No changes needed."
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are an L&D Analytics Assistant for EY GDS SAP Training. Write professional weekly digest summaries for the Assistant Manager.",
+              "role": "system"
+            },
+            {
+              "content": "=Write a concise weekly training feedback digest for Suresh (Lead ID / AM at EY GDS).\n\nWeek: {{ $json.week_start }} to {{ $json.week_end }}\nTotal Responses: {{ $json.count }}\nAverage Score: {{ $json.avg_rating }} / 5\nLow Score Alerts (≤3): {{ $json.low_count }}\nHigh Urgency Flags: {{ $json.high_urgency }}\nModule Breakdown: {{ $json.module_stats }}\nTop Gaps Identified: {{ $json.top_gaps }}\n\nWrite:\n1. A 2-line executive summary\n2. Key concern (if any)\n3. One recommended action for next week\n\nTone: Professional, concise, AM-level reporting. Under 150 words."
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 400,
+          "temperature": 0.4
+        }
+      },
+      "id": "a4d4ae1d-df1a-4297-94b5-42951060176c",
+      "name": "OpenAI — Generate Weekly Digest",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [
+        -592,
+        240
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "QjBHuGdRidOtaazj",
+          "name": "OpenAI account"
+        }
+      },
+      "notes": "Sends aggregated stats to GPT-4o-mini and gets a professional weekly digest narrative. Used in both email and Teams message."
+    },
+    {
+      "parameters": {
+        "sendTo": "your.email@ey.com",
+        "subject": "=📊 SAP Training Weekly Digest — W/E {{ $('Code — Aggregate Weekly Stats').item.json.week_end }}",
+        "message": "=<div style=\"font-family: Arial, sans-serif; max-width: 640px; padding: 20px;\">\n  <div style=\"background: #1e3a5f; color: white; padding: 20px 24px; border-radius: 8px 8px 0 0;\">\n    <h2 style=\"margin:0;\">📊 SAP Training — Weekly Feedback Digest</h2>\n    <p style=\"margin:6px 0 0; opacity:0.8; font-size:13px;\">{{ $('Code — Aggregate Weekly Stats').item.json.week_start }} — {{ $('Code — Aggregate Weekly Stats').item.json.week_end }}</p>\n  </div>\n  <div style=\"border:1px solid #e5e7eb; border-top:none; padding:24px; border-radius:0 0 8px 8px;\">\n    <div style=\"display:flex; gap:12px; margin-bottom:20px; flex-wrap:wrap;\">\n      <div style=\"flex:1; min-width:120px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:14px; text-align:center;\">\n        <div style=\"font-size:28px; font-weight:700; color:#16a34a;\">{{ $('Code — Aggregate Weekly Stats').item.json.count }}</div>\n        <div style=\"font-size:12px; color:#4b5563;\">Responses</div>\n      </div>\n      <div style=\"flex:1; min-width:120px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:14px; text-align:center;\">\n        <div style=\"font-size:28px; font-weight:700; color:#2563eb;\">{{ $('Code — Aggregate Weekly Stats').item.json.avg_rating }}</div>\n        <div style=\"font-size:12px; color:#4b5563;\">Avg Score</div>\n      </div>\n      <div style=\"flex:1; min-width:120px; background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:14px; text-align:center;\">\n        <div style=\"font-size:28px; font-weight:700; color:#ea580c;\">{{ $('Code — Aggregate Weekly Stats').item.json.low_count }}</div>\n        <div style=\"font-size:12px; color:#4b5563;\">Low Score Alerts</div>\n      </div>\n      <div style=\"flex:1; min-width:120px; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px; text-align:center;\">\n        <div style=\"font-size:28px; font-weight:700; color:#dc2626;\">{{ $('Code — Aggregate Weekly Stats').item.json.high_urgency }}</div>\n        <div style=\"font-size:12px; color:#4b5563;\">High Urgency</div>\n      </div>\n    </div>\n    <h3 style=\"color:#1e3a5f; margin:0 0 10px;\">AI Analysis Summary</h3>\n    <div style=\"background:#f8fafc; border-left:4px solid #2563eb; padding:14px 16px; border-radius:0 6px 6px 0; font-size:13px; line-height:1.7; color:#374151;\">\n      {{ $json.message.content }}\n    </div>\n    <p style=\"margin-top:20px; font-size:11px; color:#9ca3af;\">Auto-generated by N8N every Monday 9:00 AM IST · EY SAP Training Feedback Loop Tracker</p>\n  </div>\n</div>",
+        "options": {}
+      },
+      "id": "f07ab44e-072c-4977-8474-d392c61483f8",
+      "name": "Gmail — Weekly Digest Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -240,
+        144
+      ],
+      "webhookId": "11d814fb-ebab-4b37-bf31-c81df791218a",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "Tw4JTp1ojOAWzrl5",
+          "name": "Gmail OAuth2 API"
+        }
+      },
+      "notes": "STEP 5b — Sends formatted HTML weekly digest every Monday. Replace your.email@ey.com."
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "documentId": {
+          "__rl": true,
+          "value": "1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58",
+          "mode": "list",
+          "cachedResultName": "SAP Training Feedback Responses",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1496434363,
+          "mode": "list",
+          "cachedResultName": "Form Responses 1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jfBMmdcFE7YpypGzHIRcOASghLpz0tYscGFR4u_Ar58/edit#gid=1496434363"
+        },
+        "event": "rowAdded",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1264,
+        -80
+      ],
+      "id": "7221601f-198a-4f0f-9356-23b48f3b6df5",
+      "name": "Google Sheets Trigger",
+      "credentials": {
+        "googleSheetsTriggerOAuth2Api": {
+          "id": "xcAxqVNIicFjK7h6",
+          "name": "Google Sheets Trigger OAuth2 API"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Filter — Is Rating ≤ 3?": {
+      "main": [
+        [
+          {
+            "node": "OpenAI — Analyze Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI — Analyze Feedback": {
+      "main": [
+        [
+          {
+            "node": "Code — Parse & Merge Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code — Parse & Merge Data": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets — Log Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets — Log Response": {
+      "main": [
+        [
+          {
+            "node": "IF — Low Score Alert Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF — Low Score Alert Needed?": {
+      "main": [
+        [
+          {
+            "node": "Gmail — Low Score Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule — Every Monday 9 AM": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets — Read Last 7 Days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets — Read Last 7 Days": {
+      "main": [
+        [
+          {
+            "node": "Code — Aggregate Weekly Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code — Aggregate Weekly Stats": {
+      "main": [
+        [
+          {
+            "node": "OpenAI — Generate Weekly Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI — Generate Weekly Digest": {
+      "main": [
+        [
+          {
+            "node": "Gmail — Weekly Digest Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets Trigger": {
+      "main": [
+        [
+          {
+            "node": "Filter — Is Rating ≤ 3?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "cc5ae9ec-95ed-4b1c-80b8-a49b184a7aa6",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "bbabe559a5c7007ae60db81ae61178cc060108a452c009cee29f9c94229b1426"
+  },
+  "id": "lhfqOV5OSkgtNVBQ",
+  "tags": []
+}
